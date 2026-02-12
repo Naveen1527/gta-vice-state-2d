@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Open World Driving Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Arial', sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        #gameContainer {
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            padding: 20px;
+        }
+
+        #gameCanvas {
+            border: 3px solid #333;
+            border-radius: 5px;
+            display: block;
+            background: #87CEEB;
+        }
+
+        #controls {
+            margin-top: 15px;
+            text-align: center;
+            color: #333;
+        }
+
+        #stats {
+            display: flex;
+            justify-content: space-around;
+            margin-top: 10px;
+            font-size: 14px;
+            font-weight: bold;
+        }
+
+        .stat-item {
+            background: #f0f0f0;
+            padding: 8px 15px;
+            border-radius: 5px;
+        }
+
+        h1 {
+            text-align: center;
+            color: white;
+            margin-bottom: 20px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+
+        .instructions {
+            background: #fff3cd;
+            border: 2px solid #ffc107;
+            border-radius: 5px;
+            padding: 10px;
+            margin-top: 10px;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div>
+        <h1>🚗 Open World Driving Game 🏙️</h1>
+        <div id="gameContainer">
+            <canvas id="gameCanvas" width="800" height="600"></canvas>
+            <div id="controls">
+                <div id="stats">
+                    <div class="stat-item">Speed: <span id="speed">0</span> km/h</div>
+                    <div class="stat-item">Position: <span id="position">0, 0</span></div>
+                    <div class="stat-item">Pedestrians: <span id="pedCount">0</span></div>
+                </div>
+                <div class="instructions">
+                    <strong>Controls:</strong> Arrow Keys or WASD to drive | Space to brake | R to reset position
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Game state
+        const game = {
+            keys: {},
+            camera: { x: 0, y: 0 },
+            worldSize: 3000
+        };
+
+        // Player car
+        const car = {
+            x: 400,
+            y: 300,
+            width: 40,
+            height: 60,
+            angle: 0,
+            speed: 0,
+            maxSpeed: 8,
+            acceleration: 0.3,
+            friction: 0.95,
+            turnSpeed: 0.05,
+            color: '#ff4444'
+        };
+
+        // Buildings
+        const buildings = [];
+        const numBuildings = 50;
+
+        for (let i = 0; i < numBuildings; i++) {
+            buildings.push({
+                x: Math.random() * game.worldSize - game.worldSize / 2,
+                y: Math.random() * game.worldSize - game.worldSize / 2,
+                width: 80 + Math.random() * 120,
+                height: 80 + Math.random() * 120,
+                color: `hsl(${Math.random() * 30 + 200}, 40%, ${Math.random() * 20 + 50}%)`
+            });
+        }
+
+        // Roads
+        const roads = [];
+        const numRoads = 15;
+
+        for (let i = 0; i < numRoads; i++) {
+            const isHorizontal = Math.random() > 0.5;
+            roads.push({
+                x: isHorizontal ? -game.worldSize / 2 : Math.random() * game.worldSize - game.worldSize / 2,
+                y: isHorizontal ? Math.random() * game.worldSize - game.worldSize / 2 : -game.worldSize / 2,
+                width: isHorizontal ? game.worldSize : 80,
+                height: isHorizontal ? 80 : game.worldSize,
+                isHorizontal
+            });
+        }
+
+        // Pedestrians
+        const pedestrians = [];
+        const numPedestrians = 30;
+
+        for (let i = 0; i < numPedestrians; i++) {
+            pedestrians.push({
+                x: Math.random() * game.worldSize - game.worldSize / 2,
+                y: Math.random() * game.worldSize - game.worldSize / 2,
+                size: 12,
+                speed: 0.5 + Math.random() * 1,
+                angle: Math.random() * Math.PI * 2,
+                color: `hsl(${Math.random() * 360}, 60%, 50%)`,
+                changeDirectionTimer: 0
+            });
+        }
+
+        // Trees
+        const trees = [];
+        const numTrees = 100;
+
+        for (let i = 0; i < numTrees; i++) {
+            trees.push({
+                x: Math.random() * game.worldSize - game.worldSize / 2,
+                y: Math.random() * game.worldSize - game.worldSize / 2,
+                size: 15 + Math.random() * 20
+            });
+        }
+
+        // Input handling
+        document.addEventListener('keydown', (e) => {
+            game.keys[e.key.toLowerCase()] = true;
+        });
+
+        document.addEventListener('keyup', (e) => {
+            game.keys[e.key.toLowerCase()] = false;
+        });
+
+        // Collision detection
+        function checkCollision(rect1, rect2) {
+            return rect1.x < rect2.x + rect2.width &&
+                   rect1.x + rect1.width > rect2.x &&
+                   rect1.y < rect2.y + rect2.height &&
+                   rect1.y + rect1.height > rect2.y;
+        }
+
+        // Update game state
+        function update() {
+            // Car controls
+            if (game.keys['arrowup'] || game.keys['w']) {
+                car.speed = Math.min(car.speed + car.acceleration, car.maxSpeed);
+            }
+            if (game.keys['arrowdown'] || game.keys['s']) {
+                car.speed = Math.max(car.speed - car.acceleration, -car.maxSpeed / 2);
+            }
+            if (game.keys[' ']) {
+                car.speed *= 0.9;
+            }
+            if (game.keys['r']) {
+                car.x = 400;
+                car.y = 300;
+                car.speed = 0;
+                car.angle = 0;
+            }
+
+            // Turning (only when moving)
+            if (Math.abs(car.speed) > 0.1) {
+                if (game.keys['arrowleft'] || game.keys['a']) {
+                    car.angle -= car.turnSpeed * Math.abs(car.speed) / car.maxSpeed;
+                }
+                if (game.keys['arrowright'] || game.keys['d']) {
+                    car.angle += car.turnSpeed * Math.abs(car.speed) / car.maxSpeed;
+                }
+            }
+
+            // Apply friction
+            car.speed *= car.friction;
+
+            // Move car
+            const oldX = car.x;
+            const oldY = car.y;
+            car.x += Math.sin(car.angle) * car.speed;
+            car.y -= Math.cos(car.angle) * car.speed;
+
+            // Check building collisions
+            for (let building of buildings) {
+                const carRect = {
+                    x: car.x - car.width / 2,
+                    y: car.y - car.height / 2,
+                    width: car.width,
+                    height: car.height
+                };
+
+                if (checkCollision(carRect, building)) {
+                    car.x = oldX;
+                    car.y = oldY;
+                    car.speed *= -0.3;
+                    break;
+                }
+            }
+
+            // Update pedestrians
+            pedestrians.forEach(ped => {
+                ped.changeDirectionTimer--;
+                if (ped.changeDirectionTimer <= 0) {
+                    ped.angle = Math.random() * Math.PI * 2;
+                    ped.changeDirectionTimer = 60 + Math.random() * 120;
+                }
+
+                ped.x += Math.cos(ped.angle) * ped.speed;
+                ped.y += Math.sin(ped.angle) * ped.speed;
+
+                // Keep in bounds
+                if (Math.abs(ped.x) > game.worldSize / 2) ped.angle = Math.PI - ped.angle;
+                if (Math.abs(ped.y) > game.worldSize / 2) ped.angle = -ped.angle;
+            });
+
+            // Update camera to follow car
+            game.camera.x = car.x - canvas.width / 2;
+            game.camera.y = car.y - canvas.height / 2;
+
+            // Update stats
+            document.getElementById('speed').textContent = Math.abs(car.speed * 20).toFixed(0);
+            document.getElementById('position').textContent = `${Math.round(car.x)}, ${Math.round(car.y)}`;
+            document.getElementById('pedCount').textContent = pedestrians.length;
+        }
+
+        // Draw game
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw grass background
+            ctx.fillStyle = '#4a7c59';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.save();
+            ctx.translate(-game.camera.x, -game.camera.y);
+
+            // Draw roads
+            ctx.fillStyle = '#555';
+            roads.forEach(road => {
+                ctx.fillRect(road.x, road.y, road.width, road.height);
+                
+                // Road markings
+                ctx.strokeStyle = '#ffeb3b';
+                ctx.lineWidth = 2;
+                ctx.setLineDash([20, 20]);
+                
+                if (road.isHorizontal) {
+                    ctx.beginPath();
+                    ctx.moveTo(road.x, road.y + road.height / 2);
+                    ctx.lineTo(road.x + road.width, road.y + road.height / 2);
+                    ctx.stroke();
+                } else {
+                    ctx.beginPath();
+                    ctx.moveTo(road.x + road.width / 2, road.y);
+                    ctx.lineTo(road.x + road.width / 2, road.y + road.height);
+                    ctx.stroke();
+                }
+                ctx.setLineDash([]);
+            });
+
+            // Draw trees
+            trees.forEach(tree => {
+                // Tree trunk
+                ctx.fillStyle = '#654321';
+                ctx.fillRect(tree.x - tree.size / 6, tree.y, tree.size / 3, tree.size / 2);
+                
+                // Tree crown
+                ctx.fillStyle = '#2d5016';
+                ctx.beginPath();
+                ctx.arc(tree.x, tree.y, tree.size / 2, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Draw buildings
+            buildings.forEach(building => {
+                ctx.fillStyle = building.color;
+                ctx.fillRect(building.x, building.y, building.width, building.height);
+                
+                // Building outline
+                ctx.strokeStyle = '#222';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(building.x, building.y, building.width, building.height);
+                
+                // Windows
+                ctx.fillStyle = '#ffeb3b';
+                const windowSize = 10;
+                const windowSpacing = 20;
+                for (let wx = building.x + 15; wx < building.x + building.width - 15; wx += windowSpacing) {
+                    for (let wy = building.y + 15; wy < building.y + building.height - 15; wy += windowSpacing) {
+                        ctx.fillRect(wx, wy, windowSize, windowSize);
+                    }
+                }
+            });
+
+            // Draw pedestrians
+            pedestrians.forEach(ped => {
+                ctx.fillStyle = ped.color;
+                ctx.beginPath();
+                ctx.arc(ped.x, ped.y, ped.size, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Head
+                ctx.fillStyle = '#ffdbac';
+                ctx.beginPath();
+                ctx.arc(ped.x, ped.y - ped.size / 3, ped.size / 2, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Draw car
+            ctx.save();
+            ctx.translate(car.x, car.y);
+            ctx.rotate(car.angle);
+            
+            // Car body
+            ctx.fillStyle = car.color;
+            ctx.fillRect(-car.width / 2, -car.height / 2, car.width, car.height);
+            
+            // Car outline
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(-car.width / 2, -car.height / 2, car.width, car.height);
+            
+            // Windshield
+            ctx.fillStyle = '#4dd0e1';
+            ctx.fillRect(-car.width / 2 + 5, -car.height / 2 + 10, car.width - 10, car.height / 3);
+            
+            // Headlights
+            ctx.fillStyle = '#ffeb3b';
+            ctx.fillRect(-car.width / 2 + 8, -car.height / 2 - 5, 8, 5);
+            ctx.fillRect(car.width / 2 - 16, -car.height / 2 - 5, 8, 5);
+            
+            ctx.restore();
+
+            ctx.restore();
+
+            // Minimap
+            const minimapSize = 150;
+            const minimapX = canvas.width - minimapSize - 10;
+            const minimapY = 10;
+            
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.fillRect(minimapX, minimapY, minimapSize, minimapSize);
+            
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(minimapX, minimapY, minimapSize, minimapSize);
+            
+            // Draw buildings on minimap
+            const scale = minimapSize / game.worldSize;
+            buildings.forEach(building => {
+                const mx = minimapX + (building.x + game.worldSize / 2) * scale;
+                const my = minimapY + (building.y + game.worldSize / 2) * scale;
+                ctx.fillStyle = '#888';
+                ctx.fillRect(mx, my, Math.max(2, building.width * scale), Math.max(2, building.height * scale));
+            });
+            
+            // Draw car on minimap
+            const carMx = minimapX + (car.x + game.worldSize / 2) * scale;
+            const carMy = minimapY + (car.y + game.worldSize / 2) * scale;
+            ctx.fillStyle = '#ff4444';
+            ctx.beginPath();
+            ctx.arc(carMx, carMy, 3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // Game loop
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        gameLoop();
+    </script>
+</body>
+</html>
